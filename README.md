@@ -3,10 +3,10 @@
 **Multi-objective staffing optimization for Life Time (NYSE: LTH)**
 *Justin Null | Final Project*
 
-![Pareto frontier analysis](images/pareto_frontier_analysis.png)
+![Agent decision process](images/agent_decision_process.png)
 
 ## Overview
-PACE is a decision-support tool for staffing a Life Time athletic country club. It answers one question: **how should a center split its weekly flexible labor (floor staff, trainers on shift, group fitness instructors, childcare) between peak and off-peak hours?** It maps every efficient tradeoff between **labor cost per member visit** and a **Member Experience Score**. In Phase 2 it will recommend a specific plan that respects real business constraints. It is built for center general managers and regional operations leaders.
+PACE is a decision-support tool for staffing a Life Time athletic country club. It answers one question: **how should a center split its weekly flexible labor (floor staff, trainers on shift, group fitness instructors, childcare) between peak and off-peak hours?** It maps every efficient tradeoff between **labor cost per member visit** and a **Member Experience Score** (Phase 1). Then a decision agent filters those plans by real business limits and recommends one, with a plain-language explanation (Phase 2). It is built for center general managers and regional operations leaders.
 
 ## Business Context
 Life Time sells an experience, not a gym pass. Center operations, its largest cost line, ran **51.6% of revenue in Q1 2026 and 53.1% in Q3 2026**, and management tied part of the increase to higher utilization in mature clubs. Membership grew only 1.4% while average revenue per center membership rose 10.2% to **$930**, so growth now depends on spend per member, and members who pay more expect more service.
@@ -14,6 +14,8 @@ Life Time sells an experience, not a gym pass. Center operations, its largest co
 That creates the tradeoff. Staffing every hour for the 6 AM and 5 PM rushes protects the experience but leaves people idle at midday. Staffing to the "average" hour saves money but produces sold-out classes, unattended floors and childcare waitlists at exactly the moments members care about. Each 1% of Q1's $406.7M center-operations expense is about $4M per quarter, so even modest efficiency that preserves the experience is material.
 
 ## Part 1: Optimization Engine (Complete ✓)
+
+![Pareto frontier analysis](images/pareto_frontier_analysis.png)
 
 ### What It Does
 This optimization engine analyzes **100 combinations of peak and off-peak staffing coverage** to identify the Pareto frontier of efficient plans that balance **labor cost per visit (minimize)** against the **Member Experience Score (maximize)**.
@@ -51,24 +53,77 @@ This optimization engine analyzes **100 combinations of peak and off-peak staffi
 
 **Strategic analysis.** Because the objectives have different units ($ vs. points), the combined strategies (Balanced, Equity, Weighted) use 0–100 min-max indices.
 
-### Agent Logic (Phase 2, coming in Unit 13)
-The decision agent will filter `data/pareto_frontier.csv` with business constraints from the proposal: weekly labor-hour budget, childcare service guardrails, overtime and labor rules, and room capacity. It will then pick and explain a plan with heuristic logic. The dataset already includes the columns those constraints need (`total_labor_hours`, `overtime_hours`, `childcare_turnaways_per_week`, `class_waitlist_per_week`, `peak_time_to_assist_min`).
+## Part 2: Constraint-Aware Decision Agent (Complete ✓)
+
+![Final recommendation](images/final_recommendation_summary.png)
+
+### What It Does
+The decision agent takes the 36-plan Pareto frontier from Phase 1 and applies:
+1. **Business constraints** to keep only plans Life Time could actually run
+2. **Heuristic decision logic** based on the current business situation
+3. **Plain-language explanations** of what it chose and why
+
+### Business Constraints
+| # | Constraint | Type | Rule | Can the agent loosen it? |
+|---|---|---|---|---|
+| 1 | Weekly labor-hours budget | Budget | ≤ 620 hours/week (591-hour target schedule + 5%) | Yes (policy) |
+| 2 | No planned overtime | Regulatory (FLSA labor rules) | 0 overtime hours | **No** |
+| 3 | Childcare availability | Regulatory (1:6 ratio capacity) | ≤ 10 children turned away/week | **No** |
+| 4 | Floor service standard | Strategic (premium brand) | Peak wait for help ≤ 4 min | Yes (policy) |
+| 5 | Class access | Capacity (studio rooms) | ≥ 75% of class requests get a spot | Yes (policy) |
+
+The simulator also enforces the 1:6 childcare ratio, a two-adult kids-area minimum, at least 2 floor staff on duty, 3 studios × 35 spots, and skill matching by role.
+
+### Agent Logic
+1. **Feasibility first.** Keep plans that pass every limit. If none do, loosen the softest *policy* limit by the smallest amount that works. Legal limits are never loosened.
+2. **Weights from the situation.** Priority sets the cost/experience weights (cost 75/25, experience 25/75, balanced 50/50, or equity = most even scores). Cost pressure shifts weight toward cost, and competitive pressure shifts it toward experience.
+3. **Risk penalties.** Plans that pass a limit by less than weekly noise lose points (fragile), and under high urgency, big changes from today's schedule lose points.
+4. **Near-tie rule.** If plans score within 1 point, choose the cheapest.
+
+### Key Findings
+- Applied **5 business constraints**: **9 of 36** Pareto optimal plans are feasible in a normal week. All of them staff peaks at 100–110%.
+- The agent gave **different, sensible answers in 4 scenarios**:
+
+| Scenario | Recommendation | Weekly labor | Experience | Note |
+|---|---|---|---|---|
+| Normal operations | 100% peak / 80% off-peak | $15,504 | 78.6 | 7 plans near-tied; cheapest chosen |
+| Margin squeeze (hours cap 561) | 100% / 40% | $14,670 | 75.1 | Loosened class access to 65%; peaks and childcare protected |
+| New competitor (3-min wait rule) | 110% / 90% | $16,591 | 82.7 | +$1,087/week for +4.1 points |
+| January rush (+15% demand, engine rerun) | 110% / 60% | $17,406 | 80.6 | Needed budget raised to 650 hrs; overtime plans blocked |
+
+- **Final recommendation (current Life Time situation, Q3 2026):** staff **peaks at 100%** and **off-peak hours at 80%** of target (plan P045). That is $15,504/week, $1.171 per visit, experience 78.6, with every limit met. Compared with staffing 100% all day, it saves about **$700/week (~$36,500 per center per year)** for 2.7 experience points. See [`FINAL_RECOMMENDATION.txt`](FINAL_RECOMMENDATION.txt).
+
+### Agent Features
+- **Input:** business scenario (priority, urgency, cost pressure, competitive pressure, demand level, constraint changes)
+- **Output:** one staffing plan with reasons, alternatives, tradeoffs, risks and next steps
+- **Explainability:** an executive brief and a what-if table (priorities and budget caps)
+- **Testability:** scenarios are plain Python dictionaries, and new demand levels rerun the whole engine
+
+### Running the Agent
+1. Run all cells in `optimization_engine.ipynb` (Phase 1 runs first and builds the frontier).
+2. Change thresholds in **Part 2.1** or scenarios in **Part 2.4** to test other conditions.
+3. Read the final recommendation in **Part 2.6** and in `FINAL_RECOMMENDATION.txt`.
 
 ## Repository Structure
 ```
 LifeTimeProject/
-├── optimization_engine.ipynb      # Main analysis (Sections 1-6)
+├── optimization_engine.ipynb      # Phase 1 (Sections 1-6) + Phase 2 (Parts 2.1-2.6)
+├── FINAL_RECOMMENDATION.txt       # Executive brief from the agent
 ├── src/
 │   └── generate_data.py           # Seeded simulator that produces the dataset
 ├── data/
 │   ├── staffing_scenarios.csv     # 100 staffing plans (analysis dataset)
 │   ├── hourly_demand.csv          # 952 simulated center-hours behind it
-│   ├── pareto_frontier.csv        # 36 efficient plans (input to Phase 2)
+│   ├── pareto_frontier.csv        # 36 efficient plans (input to the agent)
 │   ├── data_generation_prompt.txt # Exact LLM prompt
 │   └── DATA_SOURCE.md             # Calibration sources + validation notes
 ├── images/
 │   ├── data_exploration.png
-│   └── pareto_frontier_analysis.png
+│   ├── pareto_frontier_analysis.png
+│   ├── feasible_region.png
+│   ├── scenario_recommendations.png
+│   ├── agent_decision_process.png
+│   └── final_recommendation_summary.png
 ├── requirements.txt
 └── README.md
 ```
@@ -77,6 +132,7 @@ LifeTimeProject/
 - **Python 3.10+**, **pandas**, **NumPy**, **Matplotlib**, **Jupyter Notebook**
 - **Claude (Anthropic)**: LLM used to write the synthetic data generator from my specification
 - Queueing theory (Erlang C / M/M/c) for floor time-to-assistance
+- Rule-based (heuristic) decision agent and multi-objective optimization
 
 ## Setup and Installation
 ```bash
@@ -89,7 +145,7 @@ pip install -r requirements.txt
 ## Running the Analysis
 1. Open the notebook: `jupyter notebook optimization_engine.ipynb`
 2. Run all cells in order (Kernel → Restart & Run All).
-3. Outputs are saved to `images/` and `data/pareto_frontier.csv`.
+3. Outputs are saved to `images/`, `data/pareto_frontier.csv`, and `FINAL_RECOMMENDATION.txt`.
 
 To regenerate or verify the dataset:
 ```bash
@@ -100,13 +156,16 @@ python src/generate_data.py --check   # confirm the committed CSV is reproducibl
 ## Limitations and Future Improvements
 - **Synthetic, single representative center.** Wages, ratios, help-request rates and experience weights are documented assumptions, not Life Time's internal data.
 - **One coverage knob per time window**, shared by all roles, with no shift-length or break rules yet. Future work: role-specific decision variables and a shift-level scheduler.
+- **Agent rules are hand-set.** Constraint limits and weights are researched assumptions, not Life Time's internal policies or learned from data. A person should review recommendations before use.
 - **Static member behavior.** No demand shifting, and no link from experience to retention or revenue yet. Future work: a revenue-at-risk objective, multiple center archetypes, and a robust frontier that accounts for week-to-week noise.
 
 ## Next Steps
-Part 2 will add a constraint-aware decision agent that selects among these Pareto optimal plans based on business constraints and priorities, and explains its recommendation in plain language.
+- Record the executive presentation video (Unit 14)
+- Future work: role-specific decision variables, weights learned from retention data, and uncertainty ranges on every recommendation
 
 ## Sources
 1. Life Time Group Holdings, Inc. (2026, May 5). *Life Time Reports First Quarter 2026 Financial Results.* https://ir.lifetime.life/news-events/press-releases/detail/1205
 2. Life Time Group Holdings, Inc. (2026). *Form 10-Q, quarter ended March 31, 2026.* https://www.sec.gov/Archives/edgar/data/0001869198/000186919826000030/lth-20260331.htm
 3. Life Time Group Holdings, Inc. (2026). *Form 10-Q, quarter ended September 30, 2026.* https://www.sec.gov/Archives/edgar/data/0001869198/000186919826000055/lth-20260930.htm
-4. Six Flags / Carowinds. (2026, May). *Workforce Analyst* [Job posting]. https://careers-sixflags.icims.com/jobs/33224/workforce-analyst/job
+4. Life Time Group Holdings, Inc. (2026, October 29). *Life Time Reports Third Quarter 2026 Financial Results* (Form 8-K, Exhibit 99.1). https://www.sec.gov/Archives/edgar/data/0001869198/000186919826000053/lth-20260930xex991.htm
+5. Six Flags / Carowinds. (2026, May). *Workforce Analyst* [Job posting]. https://careers-sixflags.icims.com/jobs/33224/workforce-analyst/job
